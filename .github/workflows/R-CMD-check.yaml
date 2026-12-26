@@ -52,11 +52,8 @@ jobs:
           extra-packages: any::rcmdcheck, cran::rstan@2.32.7, cran::StanHeaders@2.32.10, any::RcppEigen, any::BH
           needs: check
 
-      - name: Build Cmdstan
-        run: |
-          cmdstanr::check_cmdstan_toolchain(fix = TRUE)
-          cmdstanr::install_cmdstan(cores = parallel::detectCores())
-        shell: Rscript {0}
+      - name: Setup CmdStan (cached)
+        uses: ./.github/actions/setup-cmdstan
 
       - uses: r-lib/actions/check-r-package@v2
         with:

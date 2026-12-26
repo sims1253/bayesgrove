@@ -1,0 +1,109 @@
+name: Setup CmdStan (cached)
+description: Check the C++ toolchain, restore or build CmdStan into ~/.cmdstan, and export CMDSTAN.
+
+inputs:
+  github-token:
+    description: GitHub token used to resolve the latest CmdStan release tag.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check CmdStan toolchain and resolve cache key
+      id: cmdstan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        Rscript - <<'EOF'
+        cmdstanr::check_cmdstan_toolchain(fix = TRUE)
+        tag <- trimws(paste(
+          system2(
+            "gh",
+            c("api", "repos/stan-dev/cmdstan/releases/latest", "--jq", ".tag_name"),
+            stdout = TRUE
+          ),
+          collapse = ""
+        ))
+        version <- sub("^v", "", tag)
+        if (!nzchar(version)) {
+          stop("Failed to resolve latest CmdStan release version")
+        }
+        r_bin <- file.path(R.home("bin"), "R")
+        cxx <- trimws(paste(
+          system2(r_bin, c("CMD", "config", "CXX"), stdout = TRUE),
+          collapse = " "
+        ))
+        cxx_cmd <- strsplit(cxx, "\\s+")[[1]][1]
+        cxx_ver <- tryCatch(
+          paste(
+            utils::head(system2(cxx_cmd, "--version", stdout = TRUE, stderr = TRUE), 2L),
+            collapse = " "
+          ),
+          error = function(e) Sys.getenv("ImageVersion", "unknown")
+        )
+        toolchain_hash <- substr(
+          digest::digest(
+            paste(cxx, cxx_ver, Sys.getenv("ImageVersion")),
+            algo = "sha256",
+            serialize = FALSE
+          ),
+          1L,
+          12L
+        )
+        cat(
+          sprintf("version=%s\ntoolchain_hash=%s\n", version, toolchain_hash),
+          file = Sys.getenv("GITHUB_OUTPUT"),
+          append = TRUE
+        )
+        EOF
+
+    - name: Cache CmdStan
+      id: cmdstan-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.cmdstan
+        key: cmdstan-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cmdstan.outputs.version }}-${{ steps.cmdstan.outputs.toolchain_hash }}
+
+    - name: Build CmdStan
+      if: steps.cmdstan-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CMDSTAN_VERSION: ${{ steps.cmdstan.outputs.version }}
+      run: |
+        Rscript - <<'EOF'
+        cmdstanr::install_cmdstan(
+          version = Sys.getenv("CMDSTAN_VERSION"),
+          cores = parallel::detectCores()
+        )
+        cat(
+          sprintf("CMDSTAN=%s\n", cmdstanr::cmdstan_path()),
+          file = Sys.getenv("GITHUB_ENV"),
+          append = TRUE
+        )
+        EOF
+
+    - name: Verify cached CmdStan
+      if: steps.cmdstan-cache.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        CMDSTAN_VERSION: ${{ steps.cmdstan.outputs.version }}
+      run: |
+        Rscript - <<'EOF'
+        expected <- Sys.getenv("CMDSTAN_VERSION")
+        ver <- tryCatch(cmdstanr::cmdstan_version(), error = function(e) NULL)
+        if (!identical(ver, expected)) {
+          message("Cached CmdStan invalid or mismatched; rebuilding...")
+          cmdstanr::install_cmdstan(
+            version = expected,
+            cores = parallel::detectCores(),
+            overwrite = TRUE
+          )
+        }
+        cat(
+          sprintf("CMDSTAN=%s\n", cmdstanr::cmdstan_path()),
+          file = Sys.getenv("GITHUB_ENV"),
+          append = TRUE
+        )
+        EOF
