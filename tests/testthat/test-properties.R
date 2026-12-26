@@ -12,12 +12,13 @@ if (requireNamespace("hedgehog", quietly = TRUE)) {
 describe("Fingerprint properties (plain testthat fallback)", {
   it("computes identical fingerprints for equal parameters in any order", {
     set.seed(20260921)
+    tmp <- withr::local_tempdir()
+    handle <- bg_init(path = tmp)
+    bg_register_node_kind(handle, "test_kind")
+    n1 <- bg_add_node(handle, kind = "test_kind")
+    n2 <- bg_add_node(handle, kind = "test_kind")
 
     for (i in seq_len(12)) {
-      tmp <- withr::local_tempdir()
-      handle <- bg_init(path = tmp)
-      bg_register_node_kind(handle, "test_kind")
-
       params <- lapply(seq_len(sample.int(4, 1L) + 1L), function(.) {
         if (runif(1) < 0.5) {
           sample.int(100, 1L)
@@ -27,11 +28,11 @@ describe("Fingerprint properties (plain testthat fallback)", {
       })
       names(params) <- paste0("param_", seq_along(params))
 
-      n1 <- bg_add_node(handle, kind = "test_kind", params = params)
+      bg_update_node(handle, n1, params = params)
       fp1 <- bg_compute_fingerprint(handle, n1)
 
       shuffled_params <- params[sample(seq_along(params))]
-      n2 <- bg_add_node(handle, kind = "test_kind", params = shuffled_params)
+      bg_update_node(handle, n2, params = shuffled_params)
       fp2 <- bg_compute_fingerprint(handle, n2)
 
       expect_equal(fp1, fp2, info = paste("iteration", i))
@@ -40,18 +41,14 @@ describe("Fingerprint properties (plain testthat fallback)", {
 
   it("changes the fingerprint when a node's parameters change", {
     set.seed(42)
+    tmp <- withr::local_tempdir()
+    handle <- bg_init(path = tmp)
+    bg_register_node_kind(handle, "test_kind")
+    n1 <- bg_add_node(handle, kind = "test_kind", params = list(value = 0L))
 
     for (i in seq_len(12)) {
-      tmp <- withr::local_tempdir()
-      handle <- bg_init(path = tmp)
-      bg_register_node_kind(handle, "test_kind")
-
       vals <- sample.int(1000, 2L)
-      n1 <- bg_add_node(
-        handle,
-        kind = "test_kind",
-        params = list(value = vals[[1]])
-      )
+      bg_update_node(handle, n1, params = list(value = vals[[1]]))
       fp1 <- bg_compute_fingerprint(handle, n1)
 
       bg_update_node(handle, n1, params = list(value = vals[[2]]))
@@ -84,18 +81,20 @@ describe("Property: Fingerprints (hedgehog)", {
       gen_params
     )
 
-    forall(gen_named_params, function(params) {
-      tmp <- withr::local_tempdir()
-      handle <- bg_init(path = tmp)
-      bg_register_node_kind(handle, "test_kind")
+    tmp <- withr::local_tempdir()
+    handle <- bg_init(path = tmp)
+    bg_register_node_kind(handle, "test_kind")
+    n1 <- bg_add_node(handle, "test_kind")
+    n2 <- bg_add_node(handle, "test_kind")
 
-      n1 <- bg_add_node(handle, "test_kind", params = params)
+    forall(gen_named_params, function(params) {
+      bg_update_node(handle, n1, params = params)
       fp1 <- bg_compute_fingerprint(handle, n1)
 
       shuffled_indices <- sample(seq_along(params))
       shuffled_params <- params[shuffled_indices]
 
-      n2 <- bg_add_node(handle, "test_kind", params = shuffled_params)
+      bg_update_node(handle, n2, params = shuffled_params)
       fp2 <- bg_compute_fingerprint(handle, n2)
 
       expect_equal(fp1, fp2)
@@ -103,6 +102,11 @@ describe("Property: Fingerprints (hedgehog)", {
   })
 
   it("produces different fingerprints for different params", {
+    tmp <- withr::local_tempdir()
+    handle <- bg_init(path = tmp)
+    bg_register_node_kind(handle, "test_kind")
+    n1 <- bg_add_node(handle, kind = "test_kind", params = list(value = ""))
+
     # Disjoint alphabets guarantee the two strings differ for every sample,
     # so the property never runs vacuously.
     forall(
@@ -111,13 +115,9 @@ describe("Property: Fingerprints (hedgehog)", {
         b = gen.c(gen.element(LETTERS), 3)
       ),
       function(a, b) {
-        tmp <- withr::local_tempdir()
-        handle <- bg_init(path = tmp)
-        bg_register_node_kind(handle, "test_kind")
-
-        n1 <- bg_add_node(
+        bg_update_node(
           handle,
-          kind = "test_kind",
+          n1,
           params = list(value = paste(a, collapse = ""))
         )
 
@@ -250,26 +250,26 @@ describe("Property: Label Handling (hedgehog)", {
   skip_if_not_installed("hedgehog")
 
   it("preserves label exactly", {
+    tmp <- withr::local_tempdir()
+    handle <- bg_init(path = tmp)
+
+    graph <- bg_read_graph(handle)
+    graph$registry$kinds[["test_kind"]] <- dagriculture::dagri_kind(
+      "test_kind"
+    )
+    graph$version <- graph$version + 1L
+    bg_commit_graph(handle, graph)
+
     # No blank characters in the generator, so every sample has a usable label.
     forall(
       list(s = gen.c(gen.element(c(letters, LETTERS, "-", "_")), 20)),
       function(s) {
         label <- paste(s, collapse = "")
-
-        tmp <- withr::local_tempdir()
-        handle <- bg_init(path = tmp)
-
-        graph <- bg_read_graph(handle)
-        graph$registry$kinds[["test_kind"]] <- dagriculture::dagri_kind(
-          "test_kind"
-        )
-        graph$version <- graph$version + 1L
-        bg_commit_graph(handle, graph)
-
         n1 <- bg_add_node(handle, kind = "test_kind", label = label)
 
         g <- bg_read_graph(handle)
         expect_identical(g$nodes[[n1]]$label, label)
+        bg_remove_node(handle, n1)
       }
     )
   })
@@ -279,19 +279,19 @@ describe("Property: Params Handling (hedgehog)", {
   skip_if_not_installed("hedgehog")
 
   it("preserves numeric params", {
+    tmp <- withr::local_tempdir()
+    handle <- bg_init(path = tmp)
+
+    graph <- bg_read_graph(handle)
+    graph$registry$kinds[["test_kind"]] <- dagriculture::dagri_kind(
+      "test_kind"
+    )
+    graph$version <- graph$version + 1L
+    bg_commit_graph(handle, graph)
+
     forall(
       list(x = gen.unif(-1000, 1000), y = gen.unif(0, 1000)),
       function(x, y) {
-        tmp <- withr::local_tempdir()
-        handle <- bg_init(path = tmp)
-
-        graph <- bg_read_graph(handle)
-        graph$registry$kinds[["test_kind"]] <- dagriculture::dagri_kind(
-          "test_kind"
-        )
-        graph$version <- graph$version + 1L
-        bg_commit_graph(handle, graph)
-
         n1 <- bg_add_node(
           handle,
           kind = "test_kind",
@@ -303,6 +303,7 @@ describe("Property: Params Handling (hedgehog)", {
         # Using 1e-3 tolerance for 3 decimal places
         expect_true(abs(g$nodes[[n1]]$params$x - x) < 1e-3)
         expect_true(abs(g$nodes[[n1]]$params$y - y) < 1e-3)
+        bg_remove_node(handle, n1)
       }
     )
   })
