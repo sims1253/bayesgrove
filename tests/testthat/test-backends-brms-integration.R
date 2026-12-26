@@ -4,6 +4,17 @@ describe("brms integration (Phase 4.5)", {
   skip_if_not_installed("loo")
   skip_if_not_installed("posterior")
 
+  # Prefer cmdstanr when CmdStan is installed: rstan compiles Boost/Eigen/Stan
+  # headers from scratch for every model (~60-180s each), whereas cmdstanr
+  # reuses CmdStan's precompiled header (~5-10s each). rstan read-back is
+  # covered by unit tests in test-executor-reports.R; environments without
+  # CmdStan still fall back to rstan.
+  has_cmdstan <- requireNamespace("cmdstanr", quietly = TRUE) &&
+    !is.null(tryCatch(cmdstanr::cmdstan_path(), error = function(e) NULL))
+  if (has_cmdstan) {
+    withr::local_options(brms.backend = "cmdstanr")
+  }
+
   it("fits a simple linear model and emits an hmc_diagnostics summary", {
     tmp <- withr::local_tempdir()
     handle <- bg_init(path = tmp)
