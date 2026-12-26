@@ -4,6 +4,20 @@ on:
   push:
     branches: [main, master]
   pull_request:
+    paths-ignore:
+      - 'architecture/**'
+      - 'CONTEXT.md'
+      - 'README.md'
+      - 'README.Rmd'
+      - 'NEWS.md'
+      - '_pkgdown.yml'
+      - 'tools/**'
+      - '.github/workflows/docs-check.yaml'
+      - '.github/workflows/format-check.yaml'
+      - '.github/workflows/lint.yaml'
+      - '.github/workflows/pkgdown.yaml'
+      - '.github/workflows/pullfrog.yml'
+      - '.github/workflows/test-coverage.yaml'
 
 name: R-CMD-check.yaml
 

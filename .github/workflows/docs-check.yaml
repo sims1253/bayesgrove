@@ -4,6 +4,16 @@ on:
   push:
     branches: [main, master]
   pull_request:
+    paths:
+      - 'R/**'
+      - 'inst/**'
+      - 'DESCRIPTION'
+      - 'NAMESPACE'
+      - 'README.Rmd'
+      - 'README.md'
+      - 'vignettes/**'
+      - 'tools/check-captured-output.R'
+      - '.github/workflows/docs-check.yaml'
 
 name: docs-check.yaml
 

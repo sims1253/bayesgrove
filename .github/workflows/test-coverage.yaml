@@ -4,6 +4,13 @@ on:
   push:
     branches: [main, master]
   pull_request:
+    paths:
+      - 'R/**'
+      - 'tests/**'
+      - 'inst/**'
+      - 'DESCRIPTION'
+      - 'NAMESPACE'
+      - '.github/workflows/test-coverage.yaml'
 
 name: test-coverage.yaml
 
