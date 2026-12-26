@@ -13,6 +13,9 @@ describe("Parallel execution (Milestone 3)", {
   skip_if_not_installed("carrier")
   skip_if_not_installed("purrr")
 
+  mirai::daemons(2, dispatcher = TRUE)
+  withr::defer(mirai::daemons(NULL))
+
   it("runs independent siblings in parallel across daemons", {
     tmp <- withr::local_tempdir()
     handle <- bg_init(path = tmp)
@@ -43,9 +46,6 @@ describe("Parallel execution (Milestone 3)", {
       params = list(suffix = "3"),
       inputs = root
     )
-
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
 
     run_res <- bg_run(handle, parallel = "always")
     expect_equal(run_res$status, "succeeded")
@@ -114,8 +114,6 @@ describe("Parallel execution (Milestone 3)", {
     tmp_par <- withr::local_tempdir()
     h_par <- bg_init(path = tmp_par)
     ids_par <- make_graph(h_par)
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
     run_par <- bg_run(h_par, parallel = "always")
     expect_equal(run_par$status, "succeeded")
 
@@ -145,9 +143,6 @@ describe("Parallel execution (Milestone 3)", {
     })
     root <- bg_add_node(handle, kind = "data", label = "root")
     leaf <- bg_add_node(handle, kind = "data", label = "leaf", inputs = root)
-
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
 
     run_res <- bg_run(handle, parallel = "always")
     expect_equal(run_res$status, "succeeded")
@@ -212,9 +207,6 @@ describe("Parallel execution (Milestone 3)", {
       expect_equal(run_res$summary$total_executed, 2)
       c(bg_result(handle, a)$loaded, bg_result(handle, b)$loaded)
     }
-
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
 
     first <- probe_run()
     expect_equal(first, rep("mocked-fingerprint-1", 2))
@@ -409,213 +401,211 @@ describe("Parallel execution provenance", {
     jobs[[length(jobs)]]
   }
 
-  it("records provenance from worker metadata on the main process", {
-    handle <- bg_init(path = withr::local_tempdir())
-    ids <- make_reporting_graph(handle)
-
+  local({
     mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
-    run_res <- bg_run(handle, parallel = "always")
-    expect_equal(run_res$status, "succeeded")
+    withr::defer(mirai::daemons(NULL))
 
-    root_job <- final_job(handle, ids$root)
-    for (leaf in ids$leaves) {
-      job <- final_job(handle, leaf)
-      prov <- job$provenance
-      expect_identical(prov$artifact_ref, job$result_ref, info = leaf)
-      expect_identical(prov$consumed$D, list(ids$root), info = leaf)
-      expect_identical(
-        prov$inputs[[1]]$artifact_ref,
-        root_job$result_ref,
-        info = leaf
-      )
-      # The effective setting describes the worker that ran the executor.
-      expect_false(identical(prov$effective$A$pid, Sys.getpid()), info = leaf)
-      expect_true("bayesgrove" %in% names(prov$environment), info = leaf)
+    it("records provenance from worker metadata on the main process", {
+      handle <- bg_init(path = withr::local_tempdir())
+      ids <- make_reporting_graph(handle)
 
-      summaries <- Filter(
-        function(s) identical(s$node_id, leaf),
-        bg_read_summaries(handle)
-      )
-      expect_identical(summaries[[1]]$job_id, job$job_id, info = leaf)
-    }
-  })
+      run_res <- bg_run(handle, parallel = "always")
+      expect_equal(run_res$status, "succeeded")
 
-  it("reruns cached nodes under parallel dispatch", {
-    handle <- bg_init(path = withr::local_tempdir())
-    ids <- make_reporting_graph(handle)
-    bg_run(handle, parallel = "never")
-    before <- vapply(
-      ids$leaves,
-      function(leaf) final_job(handle, leaf)$job_id,
-      character(1)
-    )
+      root_job <- final_job(handle, ids$root)
+      for (leaf in ids$leaves) {
+        job <- final_job(handle, leaf)
+        prov <- job$provenance
+        expect_identical(prov$artifact_ref, job$result_ref, info = leaf)
+        expect_identical(prov$consumed$D, list(ids$root), info = leaf)
+        expect_identical(
+          prov$inputs[[1]]$artifact_ref,
+          root_job$result_ref,
+          info = leaf
+        )
+        # The effective setting describes the worker that ran the executor.
+        expect_false(identical(prov$effective$A$pid, Sys.getpid()), info = leaf)
+        expect_true("bayesgrove" %in% names(prov$environment), info = leaf)
 
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
-    run_res <- bg_run(handle, parallel = "always", rerun = ids$leaves)
-    expect_equal(run_res$status, "succeeded")
-    expect_equal(run_res$summary$total_executed, 2L)
-    expect_identical(run_res$metadata$rerun_pending, character())
-    for (i in seq_along(ids$leaves)) {
-      job <- final_job(handle, ids$leaves[[i]])
-      expect_false(identical(job$job_id, before[[i]]))
-      expect_identical(
-        bg_node_pad(handle, ids$leaves[[i]])$job_id,
-        job$job_id
-      )
-    }
-  })
-
-  it("takes file identities on the worker, before the executor runs", {
-    handle <- bg_init(path = withr::local_tempdir())
-    data_dir <- withr::local_tempdir()
-    bg_register_node_kind(handle, "path", executor = function(node, inputs) {
-      node$params$path
+        summaries <- Filter(
+          function(s) identical(s$node_id, leaf),
+          bg_read_summaries(handle)
+        )
+        expect_identical(summaries[[1]]$job_id, job$job_id, info = leaf)
+      }
     })
-    # Each reader appends to its file when asked, as an edit during a long
-    # fit would. The kind declares a pad, so the file rule applies.
-    bg_register_node_kind(
-      handle,
-      "reader",
-      executor = function(node, inputs) {
-        path <- inputs[[1]]
-        read <- readLines(path)
-        if (isTRUE(node$params$mutate)) {
-          cat("tampered\n", file = path, append = TRUE)
-        }
-        list(
-          result = list(read = read),
-          metadata = list(
-            provenance = list(
-              consumed = list(
-                D = names(inputs),
-                data_files = list(list(node_id = names(inputs)[[1]]))
+
+    it("reruns cached nodes under parallel dispatch", {
+      handle <- bg_init(path = withr::local_tempdir())
+      ids <- make_reporting_graph(handle)
+      bg_run(handle, parallel = "never")
+      before <- vapply(
+        ids$leaves,
+        function(leaf) final_job(handle, leaf)$job_id,
+        character(1)
+      )
+
+      run_res <- bg_run(handle, parallel = "always", rerun = ids$leaves)
+      expect_equal(run_res$status, "succeeded")
+      expect_equal(run_res$summary$total_executed, 2L)
+      expect_identical(run_res$metadata$rerun_pending, character())
+      for (i in seq_along(ids$leaves)) {
+        job <- final_job(handle, ids$leaves[[i]])
+        expect_false(identical(job$job_id, before[[i]]))
+        expect_identical(
+          bg_node_pad(handle, ids$leaves[[i]])$job_id,
+          job$job_id
+        )
+      }
+    })
+
+    it("takes file identities on the worker, before the executor runs", {
+      handle <- bg_init(path = withr::local_tempdir())
+      data_dir <- withr::local_tempdir()
+      bg_register_node_kind(handle, "path", executor = function(node, inputs) {
+        node$params$path
+      })
+      # Each reader appends to its file when asked, as an edit during a long
+      # fit would. The kind declares a pad, so the file rule applies.
+      bg_register_node_kind(
+        handle,
+        "reader",
+        executor = function(node, inputs) {
+          path <- inputs[[1]]
+          read <- readLines(path)
+          if (isTRUE(node$params$mutate)) {
+            cat("tampered\n", file = path, append = TRUE)
+          }
+          list(
+            result = list(read = read),
+            metadata = list(
+              provenance = list(
+                consumed = list(
+                  D = names(inputs),
+                  data_files = list(list(node_id = names(inputs)[[1]]))
+                )
               )
             )
           )
-        )
-      },
-      pad = list(other = "mutate")
-    )
-    files <- file.path(data_dir, c("a.csv", "b.csv"))
-    for (f in files) {
-      writeLines("y", f)
-    }
-    hashes <- vapply(
-      files,
-      function(f) digest::digest(file = f, algo = "sha256"),
-      character(1)
-    )
-    sources <- vapply(
-      files,
-      function(f) bg_add_node(handle, kind = "path", params = list(path = f)),
-      character(1)
-    )
-    readers <- c(
-      bg_add_node(
-        handle,
-        kind = "reader",
-        params = list(mutate = FALSE),
-        inputs = sources[[1]]
-      ),
-      bg_add_node(
-        handle,
-        kind = "reader",
-        params = list(mutate = TRUE),
-        inputs = sources[[2]]
+        },
+        pad = list(other = "mutate")
       )
-    )
-
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
-    bg_run(handle, parallel = "always")
-
-    clean <- final_job(handle, readers[[1]])$provenance
-    expect_identical(clean$consumed$data_files[[1]]$sha256, unname(hashes[[1]]))
-    expect_null(clean$capture_error)
-
-    changed <- final_job(handle, readers[[2]])$provenance
-    expect_match(changed$capture_error, "changed during execution")
-    expect_identical(
-      changed$consumed$data_files[[1]]$sha256,
-      unname(hashes[[2]])
-    )
-  })
-
-  it("fails only the node whose finalization errors", {
-    handle <- bg_init(path = withr::local_tempdir())
-    bg_register_node_kind(handle, "src", executor = function(node, inputs) 1)
-    # A worker can succeed while returning a summary the main process
-    # rejects (an invalid severity).
-    bg_register_node_kind(handle, "leaf", executor = function(node, inputs) {
-      list(
-        result = node$params$label,
-        summaries = list(list(
-          summary_kind = "hmc_diagnostics",
-          severity = node$params$severity,
-          passed = TRUE
-        ))
-      )
-    })
-    root <- bg_add_node(handle, kind = "src")
-    bad <- bg_add_node(
-      handle,
-      kind = "leaf",
-      params = list(label = "bad", severity = "catastrophic"),
-      inputs = root
-    )
-    good <- bg_add_node(
-      handle,
-      kind = "leaf",
-      params = list(label = "good", severity = "ok"),
-      inputs = root
-    )
-
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
-    run <- bg_run(handle, parallel = "always")
-
-    expect_equal(run$status, "failed")
-    expect_match(run$error$message, "invalid")
-    statuses <- vapply(bg_jobs(handle), `[[`, character(1), "status")
-    expect_false(any(statuses == "running"))
-    expect_identical(final_job(handle, bad)$status, "failed")
-    expect_identical(final_job(handle, good)$status, "succeeded")
-    expect_false(is.null(final_job(handle, good)$provenance))
-  })
-
-  it("removes finalized reruns from the pending set when a sibling fails", {
-    handle <- bg_init(path = withr::local_tempdir())
-    flag <- file.path(withr::local_tempdir(), "fail")
-    bg_register_node_kind(handle, "flaky", executor = function(node, inputs) {
-      if (isTRUE(node$params$may_fail) && file.exists(node$params$flag)) {
-        stop("flaky failure")
+      files <- file.path(data_dir, c("a.csv", "b.csv"))
+      for (f in files) {
+        writeLines("y", f)
       }
-      list(draw = stats::runif(1))
-    })
-    ok <- bg_add_node(
-      handle,
-      kind = "flaky",
-      label = "ok",
-      params = list(flag = flag, may_fail = FALSE)
-    )
-    bad <- bg_add_node(
-      handle,
-      kind = "flaky",
-      label = "bad",
-      params = list(flag = flag, may_fail = TRUE)
-    )
-    bg_run(handle, parallel = "never")
-    writeLines("x", flag)
+      hashes <- vapply(
+        files,
+        function(f) digest::digest(file = f, algo = "sha256"),
+        character(1)
+      )
+      sources <- vapply(
+        files,
+        function(f) bg_add_node(handle, kind = "path", params = list(path = f)),
+        character(1)
+      )
+      readers <- c(
+        bg_add_node(
+          handle,
+          kind = "reader",
+          params = list(mutate = FALSE),
+          inputs = sources[[1]]
+        ),
+        bg_add_node(
+          handle,
+          kind = "reader",
+          params = list(mutate = TRUE),
+          inputs = sources[[2]]
+        )
+      )
 
-    mirai::daemons(2, dispatcher = TRUE)
-    on.exit(mirai::daemons(NULL), add = TRUE)
-    run <- bg_run(handle, parallel = "always", rerun = c(ok, bad))
-    expect_equal(run$status, "failed")
-    expect_identical(run$metadata$rerun_pending, bad)
-    expect_identical(final_job(handle, ok)$status, "succeeded")
-    expect_identical(final_job(handle, bad)$status, "failed")
+      bg_run(handle, parallel = "always")
+
+      clean <- final_job(handle, readers[[1]])$provenance
+      expect_identical(
+        clean$consumed$data_files[[1]]$sha256,
+        unname(hashes[[1]])
+      )
+      expect_null(clean$capture_error)
+
+      changed <- final_job(handle, readers[[2]])$provenance
+      expect_match(changed$capture_error, "changed during execution")
+      expect_identical(
+        changed$consumed$data_files[[1]]$sha256,
+        unname(hashes[[2]])
+      )
+    })
+
+    it("fails only the node whose finalization errors", {
+      handle <- bg_init(path = withr::local_tempdir())
+      bg_register_node_kind(handle, "src", executor = function(node, inputs) 1)
+      # A worker can succeed while returning a summary the main process
+      # rejects (an invalid severity).
+      bg_register_node_kind(handle, "leaf", executor = function(node, inputs) {
+        list(
+          result = node$params$label,
+          summaries = list(list(
+            summary_kind = "hmc_diagnostics",
+            severity = node$params$severity,
+            passed = TRUE
+          ))
+        )
+      })
+      root <- bg_add_node(handle, kind = "src")
+      bad <- bg_add_node(
+        handle,
+        kind = "leaf",
+        params = list(label = "bad", severity = "catastrophic"),
+        inputs = root
+      )
+      good <- bg_add_node(
+        handle,
+        kind = "leaf",
+        params = list(label = "good", severity = "ok"),
+        inputs = root
+      )
+
+      run <- bg_run(handle, parallel = "always")
+
+      expect_equal(run$status, "failed")
+      expect_match(run$error$message, "invalid")
+      statuses <- vapply(bg_jobs(handle), `[[`, character(1), "status")
+      expect_false(any(statuses == "running"))
+      expect_identical(final_job(handle, bad)$status, "failed")
+      expect_identical(final_job(handle, good)$status, "succeeded")
+      expect_false(is.null(final_job(handle, good)$provenance))
+    })
+
+    it("removes finalized reruns from the pending set when a sibling fails", {
+      handle <- bg_init(path = withr::local_tempdir())
+      flag <- file.path(withr::local_tempdir(), "fail")
+      bg_register_node_kind(handle, "flaky", executor = function(node, inputs) {
+        if (isTRUE(node$params$may_fail) && file.exists(node$params$flag)) {
+          stop("flaky failure")
+        }
+        list(draw = stats::runif(1))
+      })
+      ok <- bg_add_node(
+        handle,
+        kind = "flaky",
+        label = "ok",
+        params = list(flag = flag, may_fail = FALSE)
+      )
+      bad <- bg_add_node(
+        handle,
+        kind = "flaky",
+        label = "bad",
+        params = list(flag = flag, may_fail = TRUE)
+      )
+      bg_run(handle, parallel = "never")
+      writeLines("x", flag)
+
+      run <- bg_run(handle, parallel = "always", rerun = c(ok, bad))
+      expect_equal(run$status, "failed")
+      expect_identical(run$metadata$rerun_pending, bad)
+      expect_identical(final_job(handle, ok)$status, "succeeded")
+      expect_identical(final_job(handle, bad)$status, "failed")
+    })
   })
 
   it("resolves reported paths on a worker with another working directory", {
