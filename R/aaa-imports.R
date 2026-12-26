@@ -1,4 +1,3 @@
-#' @import S7
 #' @import rlang
 #' @import cli
 #' @importFrom stats runif setNames

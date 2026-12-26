@@ -1,2 +1,4 @@
 [lint]
+# Allow internal `:::` access in tests and `<<-` closure accumulators across R/tests/tools.
+# `internal_function` is kept alongside `undesirable_operator` for older jarl versions.
 ignore = ["internal_function", "undesirable_operator"]
