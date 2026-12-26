@@ -45,6 +45,7 @@ describe("Eight-schools acceptance (Phase 4.6)", {
         chains = 4,
         iter_warmup = 500,
         iter_sampling = 500,
+        adapt_delta = 0.6,
         seed = 123
       )
     )
@@ -60,9 +61,9 @@ describe("Eight-schools acceptance (Phase 4.6)", {
     )
     expect_gte(length(hmc), 1)
 
-    # The centered parameterization is pathological for eight-schools: at the
-    # configured seed the observed divergence rate is ~1.5%, above the 1%
-    # error threshold, so the fit must report divergences and severity error.
+    # The centered parameterization is pathological for eight-schools: with
+    # adapt_delta = 0.6 the funnel reliably exceeds the 1% divergence-rate
+    # error threshold across CmdStan versions, reporting severity error.
     expect_gt(hmc[[1]]$metrics$divergences, 0)
     expect_equal(hmc[[1]]$severity, "error")
 
