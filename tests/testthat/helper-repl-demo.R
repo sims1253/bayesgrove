@@ -1,4 +1,4 @@
-test_bg_update_meta <- getFromNamespace(
+test_bg_update_meta <- utils::getFromNamespace(
   "bg_update_branch_metadata",
   "bayesgrove"
 )
