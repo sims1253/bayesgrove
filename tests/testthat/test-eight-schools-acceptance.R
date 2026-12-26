@@ -45,6 +45,7 @@ describe("Eight-schools acceptance (Phase 4.6)", {
         chains = 4,
         iter_warmup = 500,
         iter_sampling = 500,
+        adapt_delta = 0.6,
         seed = 123
       )
     )

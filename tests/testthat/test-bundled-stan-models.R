@@ -44,8 +44,7 @@ describe("bundled Stan models", {
       exe_dir <- withr::local_tempdir()
       mod <- cmdstanr::cmdstan_model(
         stan_file = stan_file,
-        dir = exe_dir,
-        compile = TRUE
+        dir = exe_dir
       )
       expect_true(file.exists(mod$exe_file()))
 

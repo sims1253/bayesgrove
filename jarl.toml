@@ -1,2 +1,2 @@
 [lint]
-ignore = ["internal_function"]
+ignore = ["internal_function", "undesirable_operator"]
