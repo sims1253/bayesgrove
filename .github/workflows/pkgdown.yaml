@@ -16,9 +16,10 @@ jobs:
   pkgdown:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Only restrict concurrency for non-PR jobs
+    # Cancel superseded PR builds while serializing master deployments.
     concurrency:
-      group: pkgdown-${{ github.event_name != 'pull_request' || github.run_id }}
+      group: pkgdown-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
     permissions:
@@ -31,18 +32,13 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
-          extra-repositories: 'https://stan-dev.r-universe.dev'
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libglpk-dev
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          # Keep this tested pair together; mixing development rstan with CRAN headers fails compilation.
-          extra-packages: any::pkgdown, local::., cran::rstan@2.32.7, cran::StanHeaders@2.32.10
-          needs: website
+          # Vignettes and Rd examples do not execute Stan or optional Suggests
+          # at build time; install hard dependencies plus pkgdown/knitr/rmarkdown.
+          extra-packages: any::pkgdown, any::knitr, any::rmarkdown, local::.
+          dependencies: '"hard"'
 
       - name: Build site
         run: pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
